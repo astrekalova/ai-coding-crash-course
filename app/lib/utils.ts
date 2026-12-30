@@ -27,6 +27,15 @@ export function formatCurrency(cents: number): string {
   return usd.format(cents / 100);
 }
 
+/**
+ * Format a fraction from 0 to 1 as a whole-number percentage. null, meaning
+ * there was nothing to measure, → "—".
+ */
+export function formatPercent(fraction: number | null): string {
+  if (fraction === null) return "—";
+  return `${Math.round(fraction * 100)}%`;
+}
+
 /** Whole days between an ISO timestamp and now. Negative values clamp to 0. */
 export function daysSince(iso: string): number {
   const elapsed = Date.now() - new Date(iso).getTime();

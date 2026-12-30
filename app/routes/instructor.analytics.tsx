@@ -8,12 +8,13 @@ import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   AlertTriangle,
+  CircleCheck,
   DollarSign,
   GraduationCap,
   Plus,
   Users,
 } from "lucide-react";
-import { formatCurrency } from "~/lib/utils";
+import { formatCurrency, formatPercent } from "~/lib/utils";
 
 export function meta() {
   return [
@@ -99,6 +100,11 @@ export default function InstructorAnalytics({
               label="Gross revenue"
               value={formatCurrency(totals.revenueCents)}
             />
+            <TotalCard
+              icon={<CircleCheck className="size-4" />}
+              label="Completion rate"
+              value={formatPercent(totals.completionRate)}
+            />
           </div>
 
           <Card className="mt-6 overflow-hidden py-0">
@@ -118,6 +124,9 @@ export default function InstructorAnalytics({
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
                         Gross revenue
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        Completion rate
                       </th>
                     </tr>
                   </thead>
@@ -143,6 +152,9 @@ export default function InstructorAnalytics({
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {formatCurrency(course.revenueCents)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatPercent(course.completionRate)}
                         </td>
                       </tr>
                     ))}

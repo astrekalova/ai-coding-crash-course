@@ -1,6 +1,14 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, enrollments, purchases } from "~/db/schema";
+import {
+  courses,
+  enrollments,
+  lessonProgress,
+  lessons,
+  LessonProgressStatus,
+  modules,
+  purchases,
+} from "~/db/schema";
 import { getCoursesByInstructor } from "~/services/courseService";
 
 // ─── Analytics Service ───
@@ -11,11 +19,13 @@ import { getCoursesByInstructor } from "~/services/courseService";
 export function getInstructorAnalytics(instructorId: number) {
   const studentsByCourse = getStudentsByCourse(instructorId);
   const revenueByCourse = getRevenueByCourse(instructorId);
+  const completionByCourse = getCompletionByCourse(instructorId);
 
   return {
     totals: {
       students: getTotalStudents(instructorId),
       revenueCents: sum(revenueByCourse.values()),
+      completionRate: mean(pool(completionByCourse)),
     },
     // Same source as "My Courses", so both pages list courses in the same order.
     courses: getCoursesByInstructor(instructorId).map((course) => ({
@@ -24,6 +34,7 @@ export function getInstructorAnalytics(instructorId: number) {
       status: course.status,
       students: studentsByCourse.get(course.id) ?? 0,
       revenueCents: revenueByCourse.get(course.id) ?? 0,
+      completionRate: mean(completionByCourse.get(course.id)),
     })),
   };
 }
@@ -70,6 +81,65 @@ function getRevenueByCourse(instructorId: number) {
     .all();
 
   return new Map(rows.map((row) => [row.courseId, row.revenueCents]));
+}
+
+// Compares lesson counts rather than progressService's percentage, whose rounding
+// can show 100% for a student who is one lesson short. Courses without lessons
+// or students have no entry, so they stay out of the overall rate.
+function getCompletionByCourse(instructorId: number) {
+  const studentProgress = db
+    .select({
+      courseId: enrollments.courseId,
+      lessonCount: sql<number>`count(distinct ${lessons.id})`.as(
+        "lesson_count"
+      ),
+      completedCount:
+        sql<number>`count(distinct ${lessonProgress.lessonId})`.as(
+          "completed_count"
+        ),
+    })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .innerJoin(modules, eq(modules.courseId, courses.id))
+    .innerJoin(lessons, eq(lessons.moduleId, modules.id))
+    .leftJoin(
+      lessonProgress,
+      and(
+        eq(lessonProgress.lessonId, lessons.id),
+        eq(lessonProgress.userId, enrollments.userId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed)
+      )
+    )
+    .where(eq(courses.instructorId, instructorId))
+    .groupBy(enrollments.courseId, enrollments.userId)
+    .as("student_progress");
+
+  const rows = db
+    .select({
+      courseId: studentProgress.courseId,
+      sum: sql<number>`sum(${studentProgress.completedCount} = ${studentProgress.lessonCount})`,
+      count: sql<number>`count(*)`,
+    })
+    .from(studentProgress)
+    .groupBy(studentProgress.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row]));
+}
+
+type Tally = { sum: number; count: number };
+
+/** The tally's mean, or null when there is nothing to measure. */
+function mean(tally: Tally | undefined) {
+  return tally && tally.count > 0 ? tally.sum / tally.count : null;
+}
+
+// Pooling weights every student equally, so a large course outweighs a small one.
+function pool(tallies: Map<number, Tally>): Tally {
+  return {
+    sum: sum(Array.from(tallies.values(), (tally) => tally.sum)),
+    count: sum(Array.from(tallies.values(), (tally) => tally.count)),
+  };
 }
 
 function sum(values: Iterable<number>) {

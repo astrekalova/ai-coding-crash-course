@@ -15,6 +15,8 @@ vi.mock("~/db", () => ({
 import { getInstructorAnalytics } from "./analyticsService";
 import { redeemCoupon } from "./couponService";
 import { updateCoursePrice } from "./courseService";
+import { markEnrollmentComplete } from "./enrollmentService";
+import { markLessonComplete, markLessonInProgress } from "./progressService";
 import { createPurchase, createTeamPurchase } from "./purchaseService";
 
 let nextId = 0;
@@ -55,6 +57,30 @@ function createCourse(
 // Inserted directly so tests can create the duplicates the database allows.
 function enroll(userId: number, courseId: number) {
   testDb.insert(schema.enrollments).values({ userId, courseId }).run();
+}
+
+function addLessons(courseId: number, count: number) {
+  const module = testDb
+    .insert(schema.modules)
+    .values({ courseId, title: "Module", position: 1 })
+    .returning()
+    .get();
+
+  return Array.from({ length: count }, (_, i) =>
+    testDb
+      .insert(schema.lessons)
+      .values({
+        moduleId: module.id,
+        title: `Lesson ${i + 1}`,
+        position: i + 1,
+      })
+      .returning()
+      .get()
+  );
+}
+
+function completeLessons(userId: number, lessons: { id: number }[]) {
+  for (const lesson of lessons) markLessonComplete(userId, lesson.id);
 }
 
 describe("getInstructorAnalytics", () => {
@@ -290,6 +316,137 @@ describe("getInstructorAnalytics", () => {
           { id: draft.id, revenueCents: 1000 },
           { id: archived.id, revenueCents: 2000 },
         ],
+      });
+    });
+  });
+
+  describe("completion rate", () => {
+    it("is the share of enrolled students who completed every lesson", () => {
+      const lessons = addLessons(base.course.id, 2);
+      const finisher = createUser(schema.UserRole.Student);
+      enroll(base.user.id, base.course.id);
+      enroll(finisher.id, base.course.id);
+      completeLessons(finisher.id, lessons);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { completionRate: 0.5 },
+        courses: [{ id: base.course.id, completionRate: 0.5 }],
+      });
+    });
+
+    it("is null for a course with no lessons or no students", () => {
+      const noStudents = createCourse(base.instructor.id);
+      addLessons(noStudents.id, 1);
+      enroll(base.user.id, base.course.id);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { completionRate: null },
+        courses: [
+          { id: base.course.id, completionRate: null },
+          { id: noStudents.id, completionRate: null },
+        ],
+      });
+    });
+
+    it("counts only completed lessons, not lessons in progress", () => {
+      const [first, second] = addLessons(base.course.id, 2);
+      enroll(base.user.id, base.course.id);
+      markLessonComplete(base.user.id, first.id);
+      markLessonInProgress(base.user.id, second.id);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(0);
+    });
+
+    it("counts duplicate enrollments once", () => {
+      const lessons = addLessons(base.course.id, 2);
+      const finisher = createUser(schema.UserRole.Student);
+      enroll(base.user.id, base.course.id);
+      enroll(finisher.id, base.course.id);
+      enroll(finisher.id, base.course.id);
+      completeLessons(finisher.id, lessons);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { completionRate: 0.5 },
+        courses: [{ id: base.course.id, completionRate: 0.5 }],
+      });
+    });
+
+    it("counts a student one lesson short of a long course as incomplete", () => {
+      const lessons = addLessons(base.course.id, 250);
+      enroll(base.user.id, base.course.id);
+      completeLessons(base.user.id, lessons.slice(1));
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(0);
+    });
+
+    it("makes an earlier finisher incomplete until they complete an added lesson", () => {
+      enroll(base.user.id, base.course.id);
+      completeLessons(base.user.id, addLessons(base.course.id, 2));
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(1);
+
+      const added = addLessons(base.course.id, 1);
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(0);
+
+      completeLessons(base.user.id, added);
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(1);
+    });
+
+    it("ignores the enrollment's completed-at field", () => {
+      addLessons(base.course.id, 1);
+      enroll(base.user.id, base.course.id);
+      markEnrollmentComplete(base.user.id, base.course.id);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.completionRate
+      ).toBe(0);
+    });
+
+    it("pools enrollments across courses, leaving out courses with no lessons", () => {
+      const smallCourse = createCourse(base.instructor.id);
+      const emptyCourse = createCourse(base.instructor.id);
+      addLessons(base.course.id, 1);
+      const smallCourseLessons = addLessons(smallCourse.id, 1);
+      for (let i = 0; i < 3; i++) {
+        enroll(createUser(schema.UserRole.Student).id, base.course.id);
+      }
+      enroll(base.user.id, smallCourse.id);
+      completeLessons(base.user.id, smallCourseLessons);
+      enroll(base.user.id, emptyCourse.id);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { completionRate: 0.25 },
+        courses: [
+          { id: base.course.id, completionRate: 0 },
+          { id: smallCourse.id, completionRate: 1 },
+          { id: emptyCourse.id, completionRate: null },
+        ],
+      });
+    });
+
+    it("ignores people who are not enrolled and other instructors' courses", () => {
+      const otherCourse = createCourse(
+        createUser(schema.UserRole.Instructor).id
+      );
+      const lessons = addLessons(base.course.id, 1);
+      const visitor = createUser(schema.UserRole.Student);
+      enroll(base.user.id, base.course.id);
+      completeLessons(visitor.id, lessons);
+      enroll(visitor.id, otherCourse.id);
+      completeLessons(visitor.id, addLessons(otherCourse.id, 1));
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { completionRate: 0 },
+        courses: [{ id: base.course.id, completionRate: 0 }],
       });
     });
   });
