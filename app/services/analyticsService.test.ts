@@ -22,7 +22,11 @@ function createUser(role: schema.UserRole) {
   nextId += 1;
   return testDb
     .insert(schema.users)
-    .values({ name: `User ${nextId}`, email: `user${nextId}@example.com`, role })
+    .values({
+      name: `User ${nextId}`,
+      email: `user${nextId}@example.com`,
+      role,
+    })
     .returning()
     .get();
 }
@@ -47,7 +51,7 @@ function createCourse(
     .get();
 }
 
-// Inserted directly: enrollUser rejects the duplicates the database allows.
+// Inserted directly so tests can create the duplicates the database allows.
 function enroll(userId: number, courseId: number) {
   testDb.insert(schema.enrollments).values({ userId, courseId }).run();
 }
@@ -63,7 +67,9 @@ describe("getInstructorAnalytics", () => {
       enroll(base.user.id, base.course.id);
       enroll(createUser(schema.UserRole.Student).id, base.course.id);
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(2);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        2
+      );
     });
 
     it("never includes another instructor's students", () => {
@@ -72,7 +78,9 @@ describe("getInstructorAnalytics", () => {
       enroll(base.user.id, base.course.id);
       enroll(createUser(schema.UserRole.Student).id, otherCourse.id);
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(1);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        1
+      );
     });
 
     it("counts someone enrolled in two of the instructor's courses once", () => {
@@ -80,14 +88,18 @@ describe("getInstructorAnalytics", () => {
       enroll(base.user.id, base.course.id);
       enroll(base.user.id, secondCourse.id);
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(1);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        1
+      );
     });
 
     it("counts duplicate enrollments in one course once", () => {
       enroll(base.user.id, base.course.id);
       enroll(base.user.id, base.course.id);
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(1);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        1
+      );
     });
 
     it("covers draft, published and archived courses", () => {
@@ -100,7 +112,9 @@ describe("getInstructorAnalytics", () => {
         enroll(createUser(schema.UserRole.Student).id, course.id);
       }
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(3);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        3
+      );
     });
 
     it("counts coupon redeemers but not the team buyer or unredeemed seats", () => {
@@ -114,11 +128,15 @@ describe("getInstructorAnalytics", () => {
       );
       redeemCoupon(coupons[0].code, base.user.id, "US");
 
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(1);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        1
+      );
     });
 
     it("is 0 when the instructor's courses have no students", () => {
-      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(0);
+      expect(getInstructorAnalytics(base.instructor.id).totals.students).toBe(
+        0
+      );
     });
 
     it("is 0 when the instructor has no courses", () => {
