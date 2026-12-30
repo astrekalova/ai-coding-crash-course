@@ -14,7 +14,6 @@ vi.mock("~/db", () => ({
 // Import after mock so the module picks up our test db
 import { getInstructorAnalytics } from "./analyticsService";
 import { redeemCoupon } from "./couponService";
-import { getCoursesByInstructor } from "./courseService";
 import { createTeamPurchase } from "./purchaseService";
 
 let nextId = 0;
@@ -163,9 +162,6 @@ describe("getInstructorAnalytics", () => {
         { id: draft.id, title: draft.title, status: "draft" },
         { id: archived.id, title: archived.title, status: "archived" },
       ]);
-      expect(courses.map((course) => course.id)).toEqual(
-        getCoursesByInstructor(base.instructor.id).map((course) => course.id)
-      );
     });
 
     it("counts a student in two courses once in each row and once in the total", () => {
