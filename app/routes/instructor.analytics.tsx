@@ -6,7 +6,14 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, GraduationCap, Plus, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  DollarSign,
+  GraduationCap,
+  Plus,
+  Users,
+} from "lucide-react";
+import { formatCurrency } from "~/lib/utils";
 
 export function meta() {
   return [
@@ -19,6 +26,28 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { userId } = await requireInstructor(request);
 
   return getInstructorAnalytics(userId);
+}
+
+function TotalCard({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+}) {
+  return (
+    <Card>
+      <CardContent>
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          {icon}
+          {label}
+        </div>
+        <p className="mt-2 text-3xl font-bold">{value}</p>
+      </CardContent>
+    </Card>
+  );
 }
 
 export default function InstructorAnalytics({
@@ -60,15 +89,16 @@ export default function InstructorAnalytics({
       ) : (
         <>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardContent>
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Users className="size-4" />
-                  Students
-                </div>
-                <p className="mt-2 text-3xl font-bold">{totals.students}</p>
-              </CardContent>
-            </Card>
+            <TotalCard
+              icon={<Users className="size-4" />}
+              label="Students"
+              value={totals.students}
+            />
+            <TotalCard
+              icon={<DollarSign className="size-4" />}
+              label="Gross revenue"
+              value={formatCurrency(totals.revenueCents)}
+            />
           </div>
 
           <Card className="mt-6 overflow-hidden py-0">
@@ -85,6 +115,9 @@ export default function InstructorAnalytics({
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
                         Students
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        Gross revenue
                       </th>
                     </tr>
                   </thead>
@@ -107,6 +140,9 @@ export default function InstructorAnalytics({
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {course.students}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatCurrency(course.revenueCents)}
                         </td>
                       </tr>
                     ))}

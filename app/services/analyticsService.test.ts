@@ -14,7 +14,8 @@ vi.mock("~/db", () => ({
 // Import after mock so the module picks up our test db
 import { getInstructorAnalytics } from "./analyticsService";
 import { redeemCoupon } from "./couponService";
-import { createTeamPurchase } from "./purchaseService";
+import { updateCoursePrice } from "./courseService";
+import { createPurchase, createTeamPurchase } from "./purchaseService";
 
 let nextId = 0;
 
@@ -208,6 +209,88 @@ describe("getInstructorAnalytics", () => {
       const newInstructor = createUser(schema.UserRole.Instructor);
 
       expect(getInstructorAnalytics(newInstructor.id).courses).toEqual([]);
+    });
+  });
+
+  describe("gross revenue", () => {
+    it("sums what buyers paid, per course and in total", () => {
+      const secondCourse = createCourse(base.instructor.id);
+      const secondBuyer = createUser(schema.UserRole.Student);
+      createPurchase(base.user.id, base.course.id, 4999, "US");
+      createPurchase(secondBuyer.id, base.course.id, 1500, "IN");
+      createPurchase(base.user.id, secondCourse.id, 2000, "US");
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { revenueCents: 8499 },
+        courses: [
+          { id: base.course.id, revenueCents: 6499 },
+          { id: secondCourse.id, revenueCents: 2000 },
+        ],
+      });
+    });
+
+    it("is 0 for a course with no purchases", () => {
+      enroll(base.user.id, base.course.id);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { revenueCents: 0 },
+        courses: [{ id: base.course.id, revenueCents: 0 }],
+      });
+    });
+
+    it("counts a team purchase once at its full amount when the buyer is not enrolled", () => {
+      const buyer = createUser(schema.UserRole.Student);
+      const { coupons } = createTeamPurchase(
+        buyer.id,
+        base.course.id,
+        30000,
+        "US",
+        3
+      );
+      redeemCoupon(coupons[0].code, base.user.id, "US");
+      createPurchase(
+        createUser(schema.UserRole.Student).id,
+        base.course.id,
+        5000,
+        "US"
+      );
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { revenueCents: 35000 },
+        courses: [{ id: base.course.id, revenueCents: 35000 }],
+      });
+    });
+
+    it("uses the amount paid, not the current course price", () => {
+      createPurchase(base.user.id, base.course.id, 1999, "US");
+      updateCoursePrice(base.course.id, 9900);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.revenueCents
+      ).toBe(1999);
+    });
+
+    it("includes draft and archived courses but never another instructor's sales", () => {
+      const draft = createCourse(base.instructor.id, schema.CourseStatus.Draft);
+      const archived = createCourse(
+        base.instructor.id,
+        schema.CourseStatus.Archived
+      );
+      const otherCourse = createCourse(
+        createUser(schema.UserRole.Instructor).id
+      );
+      createPurchase(base.user.id, draft.id, 1000, "US");
+      createPurchase(base.user.id, archived.id, 2000, "US");
+      createPurchase(base.user.id, otherCourse.id, 7000, "US");
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { revenueCents: 3000 },
+        courses: [
+          { id: base.course.id, revenueCents: 0 },
+          { id: draft.id, revenueCents: 1000 },
+          { id: archived.id, revenueCents: 2000 },
+        ],
+      });
     });
   });
 });
