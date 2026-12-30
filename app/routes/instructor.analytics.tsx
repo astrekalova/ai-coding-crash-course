@@ -4,8 +4,9 @@ import { requireInstructor } from "~/lib/access.server";
 import { getInstructorAnalytics } from "~/services/analyticsService";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
+import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, Users } from "lucide-react";
+import { AlertTriangle, GraduationCap, Plus, Users } from "lucide-react";
 
 export function meta() {
   return [
@@ -23,7 +24,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { totals } = loaderData;
+  const { totals, courses } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -42,17 +43,80 @@ export default function InstructorAnalytics({
         </p>
       </div>
 
-      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent>
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Users className="size-4" />
-              Students
-            </div>
-            <p className="mt-2 text-3xl font-bold">{totals.students}</p>
-          </CardContent>
-        </Card>
-      </div>
+      {courses.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <GraduationCap className="mb-4 size-12 text-muted-foreground/50" />
+          <h2 className="text-lg font-medium">No courses yet</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Create your first course to start seeing analytics.
+          </p>
+          <Link to="/instructor/new" className="mt-4">
+            <Button>
+              <Plus className="mr-2 size-4" />
+              Create course
+            </Button>
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <Card>
+              <CardContent>
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Users className="size-4" />
+                  Students
+                </div>
+                <p className="mt-2 text-3xl font-bold">{totals.students}</p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="mt-6 overflow-hidden py-0">
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
+                      <th className="px-4 py-3 text-left font-medium">
+                        Course
+                      </th>
+                      <th className="px-4 py-3 text-left font-medium">
+                        Status
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        Students
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {courses.map((course) => (
+                      <tr
+                        key={course.id}
+                        className="border-b border-border text-sm last:border-0"
+                      >
+                        <td className="px-4 py-3">
+                          <Link
+                            to={`/instructor/${course.id}`}
+                            className="font-medium hover:text-primary"
+                          >
+                            {course.title}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3">
+                          <CourseStatusBadge status={course.status} />
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {course.students}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </>
+      )}
     </div>
   );
 }
@@ -66,6 +130,7 @@ export function HydrateFallback() {
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <Skeleton className="h-32 w-full" />
       </div>
+      <Skeleton className="mt-6 h-48 w-full" />
     </div>
   );
 }
