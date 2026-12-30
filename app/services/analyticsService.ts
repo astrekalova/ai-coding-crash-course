@@ -8,6 +8,8 @@ import {
   LessonProgressStatus,
   modules,
   purchases,
+  quizAttempts,
+  quizzes,
 } from "~/db/schema";
 import { getCoursesByInstructor } from "~/services/courseService";
 
@@ -20,12 +22,14 @@ export function getInstructorAnalytics(instructorId: number) {
   const studentsByCourse = getStudentsByCourse(instructorId);
   const revenueByCourse = getRevenueByCourse(instructorId);
   const completionByCourse = getCompletionByCourse(instructorId);
+  const quizScoresByCourse = getQuizScoresByCourse(instructorId);
 
   return {
     totals: {
       students: getTotalStudents(instructorId),
       revenueCents: sum(revenueByCourse.values()),
       completionRate: mean(pool(completionByCourse)),
+      averageQuizScore: mean(pool(quizScoresByCourse)),
     },
     // Same source as "My Courses", so both pages list courses in the same order.
     courses: getCoursesByInstructor(instructorId).map((course) => ({
@@ -35,6 +39,7 @@ export function getInstructorAnalytics(instructorId: number) {
       students: studentsByCourse.get(course.id) ?? 0,
       revenueCents: revenueByCourse.get(course.id) ?? 0,
       completionRate: mean(completionByCourse.get(course.id)),
+      averageQuizScore: mean(quizScoresByCourse.get(course.id)),
     })),
   };
 }
@@ -127,6 +132,43 @@ function getCompletionByCourse(instructorId: number) {
   return new Map(rows.map((row) => [row.courseId, row]));
 }
 
+// One score per enrolled student and quiz they attempted: their best. Taking the
+// maximum also keeps duplicate enrollments from changing the result.
+function getQuizScoresByCourse(instructorId: number) {
+  const bestAttempts = db
+    .select({
+      courseId: modules.courseId,
+      score: sql<number>`max(${quizAttempts.score})`.as("best_score"),
+    })
+    .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizAttempts.quizId, quizzes.id))
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .innerJoin(
+      enrollments,
+      and(
+        eq(enrollments.courseId, courses.id),
+        eq(enrollments.userId, quizAttempts.userId)
+      )
+    )
+    .where(eq(courses.instructorId, instructorId))
+    .groupBy(modules.courseId, quizAttempts.quizId, quizAttempts.userId)
+    .as("best_attempts");
+
+  const rows = db
+    .select({
+      courseId: bestAttempts.courseId,
+      sum: sql<number>`sum(${bestAttempts.score})`,
+      count: sql<number>`count(*)`,
+    })
+    .from(bestAttempts)
+    .groupBy(bestAttempts.courseId)
+    .all();
+
+  return new Map(rows.map((row) => [row.courseId, row]));
+}
+
 type Tally = { sum: number; count: number };
 
 /** The tally's mean, or null when there is nothing to measure. */
@@ -134,7 +176,7 @@ function mean(tally: Tally | undefined) {
   return tally && tally.count > 0 ? tally.sum / tally.count : null;
 }
 
-// Pooling weights every student equally, so a large course outweighs a small one.
+// Pooling weights every result equally, so a large course outweighs a small one.
 function pool(tallies: Map<number, Tally>): Tally {
   return {
     sum: sum(Array.from(tallies.values(), (tally) => tally.sum)),

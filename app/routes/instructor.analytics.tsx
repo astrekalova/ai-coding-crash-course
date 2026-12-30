@@ -9,6 +9,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import {
   AlertTriangle,
   CircleCheck,
+  ClipboardCheck,
   DollarSign,
   GraduationCap,
   Plus,
@@ -105,6 +106,11 @@ export default function InstructorAnalytics({
               label="Completion rate"
               value={formatPercent(totals.completionRate)}
             />
+            <TotalCard
+              icon={<ClipboardCheck className="size-4" />}
+              label="Average quiz score"
+              value={formatPercent(totals.averageQuizScore)}
+            />
           </div>
 
           <Card className="mt-6 overflow-hidden py-0">
@@ -127,6 +133,9 @@ export default function InstructorAnalytics({
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
                         Completion rate
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        Average quiz score
                       </th>
                     </tr>
                   </thead>
@@ -156,6 +165,9 @@ export default function InstructorAnalytics({
                         <td className="px-4 py-3 text-right tabular-nums">
                           {formatPercent(course.completionRate)}
                         </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatPercent(course.averageQuizScore)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -176,7 +188,9 @@ export function HydrateFallback() {
       <Skeleton className="mb-2 h-9 w-40" />
       <Skeleton className="mb-8 h-5 w-72" />
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        <Skeleton className="h-32 w-full" />
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-32 w-full" />
+        ))}
       </div>
       <Skeleton className="mt-6 h-48 w-full" />
     </div>

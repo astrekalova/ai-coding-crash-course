@@ -13,6 +13,7 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the module picks up our test db
 import { getInstructorAnalytics } from "./analyticsService";
+import { recordAttempt } from "./quizService";
 import { redeemCoupon } from "./couponService";
 import { updateCoursePrice } from "./courseService";
 import { markEnrollmentComplete } from "./enrollmentService";
@@ -81,6 +82,19 @@ function addLessons(courseId: number, count: number) {
 
 function completeLessons(userId: number, lessons: { id: number }[]) {
   for (const lesson of lessons) markLessonComplete(userId, lesson.id);
+}
+
+function addQuiz(courseId: number) {
+  const [lesson] = addLessons(courseId, 1);
+  return testDb
+    .insert(schema.quizzes)
+    .values({ lessonId: lesson.id, title: "Quiz", passingScore: 0.7 })
+    .returning()
+    .get();
+}
+
+function attemptQuiz(userId: number, quizId: number, score: number) {
+  recordAttempt(userId, quizId, score, score >= 0.7);
 }
 
 describe("getInstructorAnalytics", () => {
@@ -231,10 +245,18 @@ describe("getInstructorAnalytics", () => {
       expect(courses).toMatchObject([{ id: base.course.id, students: 0 }]);
     });
 
-    it("is empty when the instructor has no courses", () => {
+    it("has zero counts and null rates in total when the instructor has no courses", () => {
       const newInstructor = createUser(schema.UserRole.Instructor);
 
-      expect(getInstructorAnalytics(newInstructor.id).courses).toEqual([]);
+      expect(getInstructorAnalytics(newInstructor.id)).toEqual({
+        totals: {
+          students: 0,
+          revenueCents: 0,
+          completionRate: null,
+          averageQuizScore: null,
+        },
+        courses: [],
+      });
     });
   });
 
@@ -448,6 +470,122 @@ describe("getInstructorAnalytics", () => {
         totals: { completionRate: 0 },
         courses: [{ id: base.course.id, completionRate: 0 }],
       });
+    });
+  });
+
+  describe("average quiz score", () => {
+    it("averages scores per course, pooling every score in the total", () => {
+      const smallCourse = createCourse(base.instructor.id);
+      const quiz = addQuiz(base.course.id);
+      const smallCourseQuiz = addQuiz(smallCourse.id);
+      for (const score of [0.5, 0.5, 0.5]) {
+        const student = createUser(schema.UserRole.Student);
+        enroll(student.id, base.course.id);
+        attemptQuiz(student.id, quiz.id, score);
+      }
+      enroll(base.user.id, smallCourse.id);
+      attemptQuiz(base.user.id, smallCourseQuiz.id, 1);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { averageQuizScore: 0.625 },
+        courses: [
+          { id: base.course.id, averageQuizScore: 0.5 },
+          { id: smallCourse.id, averageQuizScore: 1 },
+        ],
+      });
+    });
+
+    it("counts only the best attempt per student and quiz", () => {
+      const firstQuiz = addQuiz(base.course.id);
+      const secondQuiz = addQuiz(base.course.id);
+      enroll(base.user.id, base.course.id);
+      attemptQuiz(base.user.id, firstQuiz.id, 0.25);
+      attemptQuiz(base.user.id, firstQuiz.id, 1);
+      attemptQuiz(base.user.id, firstQuiz.id, 0.75);
+      attemptQuiz(base.user.id, secondQuiz.id, 0.5);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { averageQuizScore: 0.75 },
+        courses: [{ id: base.course.id, averageQuizScore: 0.75 }],
+      });
+    });
+
+    it("ignores attempts by people who are not enrolled in the course", () => {
+      const secondCourse = createCourse(base.instructor.id);
+      const quiz = addQuiz(base.course.id);
+      const elsewhere = createUser(schema.UserRole.Student);
+      enroll(base.user.id, base.course.id);
+      enroll(elsewhere.id, secondCourse.id);
+      attemptQuiz(base.user.id, quiz.id, 0.5);
+      attemptQuiz(elsewhere.id, quiz.id, 1);
+      attemptQuiz(base.instructor.id, quiz.id, 1);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { averageQuizScore: 0.5 },
+        courses: [
+          { id: base.course.id, averageQuizScore: 0.5 },
+          { id: secondCourse.id, averageQuizScore: null },
+        ],
+      });
+    });
+
+    it("leaves out students who have not attempted a quiz", () => {
+      const quiz = addQuiz(base.course.id);
+      addQuiz(base.course.id);
+      enroll(base.user.id, base.course.id);
+      enroll(createUser(schema.UserRole.Student).id, base.course.id);
+      attemptQuiz(base.user.id, quiz.id, 0.75);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.averageQuizScore
+      ).toBe(0.75);
+    });
+
+    it("is null, not zero, when there are no eligible attempts", () => {
+      addQuiz(base.course.id);
+      enroll(base.user.id, base.course.id);
+
+      expect(getInstructorAnalytics(base.instructor.id)).toMatchObject({
+        totals: { averageQuizScore: null },
+        courses: [{ id: base.course.id, averageQuizScore: null }],
+      });
+    });
+
+    it("is zero when every best attempt scored zero", () => {
+      const quiz = addQuiz(base.course.id);
+      enroll(base.user.id, base.course.id);
+      attemptQuiz(base.user.id, quiz.id, 0);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.averageQuizScore
+      ).toBe(0);
+    });
+
+    it("is not changed by duplicate enrollments", () => {
+      const quiz = addQuiz(base.course.id);
+      const classmate = createUser(schema.UserRole.Student);
+      enroll(base.user.id, base.course.id);
+      enroll(base.user.id, base.course.id);
+      enroll(classmate.id, base.course.id);
+      attemptQuiz(base.user.id, quiz.id, 1);
+      attemptQuiz(classmate.id, quiz.id, 0.5);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.averageQuizScore
+      ).toBe(0.75);
+    });
+
+    it("never includes another instructor's quizzes", () => {
+      const otherCourse = createCourse(
+        createUser(schema.UserRole.Instructor).id
+      );
+      const otherQuiz = addQuiz(otherCourse.id);
+      enroll(base.user.id, otherCourse.id);
+      attemptQuiz(base.user.id, otherQuiz.id, 1);
+
+      expect(
+        getInstructorAnalytics(base.instructor.id).totals.averageQuizScore
+      ).toBeNull();
     });
   });
 });
